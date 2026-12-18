@@ -1,0 +1,149 @@
+<!DOCTYPE html>
+<html lang="ja"><head><meta charset="utf-8">
+<title>Phase 0 技術検証ページ</title>
+<meta name="claude:search" content="家計管理アプリ開発の前段として、ブラウザ内保存（IndexedDB）の永続性、ページ更新後のデータ保持、ファイルの保存と読み込み、外部通信の可否、家族がログインなしで使えるかを、操作手順と実行ログつきで確かめる検証用ページ。本番の家計データは扱わない。">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<style>
+:root{--bg:#f2f5f9;--fg:#15233b;--mut:#5b6b82;--card:#fff;--line:#d5dde8;--acc:#2457c5;--ok:#17803f;--ng:#c23a2b;--wn:#a86a0a;--lb:#0f1b2d;--lf:#cfe3ff;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#0c1524;--fg:#e4ecf8;--mut:#93a4bd;--card:#14203a;--line:#27364f;--acc:#7fa6ff;--ok:#4cc27d;--ng:#ff8272;--wn:#e8b04a;--lb:#070d18;--lf:#bcd6ff}}
+:root[data-theme="dark"]{--bg:#0c1524;--fg:#e4ecf8;--mut:#93a4bd;--card:#14203a;--line:#27364f;--acc:#7fa6ff;--ok:#4cc27d;--ng:#ff8272;--wn:#e8b04a;--lb:#070d18;--lf:#bcd6ff}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.7 "Hiragino Sans","Yu Gothic UI","Noto Sans JP",system-ui,sans-serif}
+main{max-width:860px;margin:0 auto;padding:20px 14px 60px}
+h1{font-size:22px;margin:0 0 4px}h2{font-size:16px;margin:0}
+.sub{color:var(--mut);margin:0 0 14px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:14px 16px;margin:14px 0}
+.card header{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.card p{margin:6px 0;color:var(--mut)}ol{margin:6px 0;padding-left:22px}li{margin:2px 0}
+.b{font-size:13px;font-weight:700;padding:1px 10px;border-radius:99px;border:1px solid var(--line);white-space:nowrap}
+.b.ok{color:var(--ok);border-color:var(--ok)}.b.ng{color:var(--ng);border-color:var(--ng)}.b.pend{color:var(--wn);border-color:var(--wn)}.b.none{color:var(--mut)}
+button{font:inherit;font-size:14px;padding:5px 12px;margin:3px 6px 3px 0;border:1px solid var(--acc);background:transparent;color:var(--acc);border-radius:6px;cursor:pointer}
+button:hover{background:var(--acc);color:var(--bg)}button:focus-visible,input:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+.log,pre.env{background:var(--lb);color:var(--lf);font:12px/1.55 ui-monospace,Menlo,Consolas,monospace;padding:8px 10px;border-radius:6px;white-space:pre-wrap;word-break:break-all;max-height:230px;overflow:auto;margin:8px 0}
+.log:empty{display:none}
+.man{display:flex;flex-wrap:wrap;align-items:center;gap:4px;border-top:1px dashed var(--line);padding-top:8px;margin-top:8px}
+.man input{flex:1;min-width:160px;font:inherit;font-size:14px;padding:4px 8px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--fg)}
+textarea{width:100%;box-sizing:border-box;font:12px/1.5 ui-monospace,Menlo,Consolas,monospace;background:var(--bg);color:var(--fg);border:1px solid var(--line);border-radius:6px}
+.top{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin:8px 0}.top b{font-size:17px}
+</style></head><body><main>
+<h1>Phase 0 技術検証ページ</h1>
+<p class="sub">本番アプリではありません。家計の実データは扱わず、保存・読み込みの仕組みだけを確かめます。</p>
+<div class="card"><div class="top"><span>ビルド <b id="bd"></b></span><span>暫定判断：<b id="judge"></b></span></div><pre class="env" id="env">環境を確認中…</pre>
+<p>訪問履歴（このブラウザのIndexedDBに残っている記録）</p><pre class="env" id="vis"></pre></div>
+<div id="cards"></div>
+<div class="card"><header><h2>検証結果レポート</h2></header><p>全項目を試したあと生成し、コピーしてClaudeに貼り付けてください。</p><div class="btns"><button id="rg">レポートを生成</button><button id="rc">コピー</button><button id="rs">ファイル保存</button></div><textarea id="rp" rows="8" readonly></textarea></div>
+</main>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/PapaParse/5.4.1/papaparse.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
+<script>
+const BUILD='s1';
+const $=s=>document.querySelector(s);
+const CL=(typeof claude!=='undefined'&&claude.use)?claude:null;
+const R={};let MAIN=null,ENV='',VIS='';
+const LAB={ok:'OK',ng:'NG',pend:'保留',none:'未実施'};
+const L=(id,m)=>{const e=$('#log-'+id);e.textContent+='['+new Date().toLocaleTimeString('ja-JP')+'] '+m+'\n';e.scrollTop=e.scrollHeight;if(MAIN)tx(MAIN,'results','readwrite',x=>x.put({id:'log-'+id,v:'log',n:e.textContent})).catch(()=>{})};
+const idb=(n,v,up)=>new Promise((ok,ng)=>{const r=indexedDB.open(n,v);r.onupgradeneeded=e=>up&&up(r.result,e);r.onsuccess=()=>ok(r.result);r.onerror=()=>ng(r.error);r.onblocked=()=>ng(new Error('他のタブが開いているため更新できません'))});
+const tx=(d,s,m,f)=>new Promise((ok,ng)=>{const t=d.transaction(s,m);let q;try{q=f(t.objectStore(s))}catch(e){try{t.abort()}catch(_){}ng(e);return}t.oncomplete=()=>ok(q&&'result' in q?q.result:q);t.onabort=()=>ng(t.error||new Error('中断されました'))});
+const cnt=s=>tx(MAIN,s,'readonly',o=>o.count());
+const all=s=>tx(MAIN,s,'readonly',o=>o.getAll());
+const sha=async s=>[...new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(s)))].map(b=>b.toString(16).padStart(2,'0')).join('');
+const loc=t=>new Date(t).toLocaleString('ja-JP');
+function judge(){const g=k=>R[k]&&R[k].v;
+ if(g('t1')==='ng'||g('t2')==='ng')return '独立Webへの移行を推奨（保存が保持されない）';
+ if(g('t8')==='ng')return '独立Webへの移行を推奨（家族がログインなしで使えない）';
+ if(['t1','t2','t3','t4','t8'].every(k=>g(k)==='ok'))return 'Artifact継続可（バックアップ運用は必須）';
+ return '判断保留（未実施・保留の項目あり）'}
+function paint(id){const v=(R[id]&&R[id].v)||'none',b=$('#b-'+id);b.textContent=LAB[v];b.className='b '+v;$('#m-'+id).value=(R[id]&&R[id].n)||''}
+function verdict(id,v,n){R[id]={v,n:n!==undefined?n:((R[id]&&R[id].n)||''),t:Date.now()};paint(id);$('#judge').textContent=judge();
+ if(MAIN)tx(MAIN,'results','readwrite',s=>s.put({id,...R[id]})).catch(()=>{})}
+
+/* ---- 検証用サンプル ---- */
+const SAMPLE=(()=>{const a=[];for(let i=1;i<=50;i++)a.push({id:'t'+i,date:'2026-12-'+String(1+i%28).padStart(2,'0'),store:'イオン',cat:'食料品',amount:i*100+50});
+ return JSON.stringify({meta:{schemaVersion:1,kind:'sample'},summary:{count:50,sum:a.reduce((s,x)=>s+x.amount,0)},items:a},null,1)})();
+const SJ='9798977093fa2c935895dc2c8be08a7a0a323032362f31322f31382c8343834983932c333530300a';
+const dec=b=>{let t,enc='UTF-8';try{t=new TextDecoder('utf-8',{fatal:true}).decode(b)}catch(_){try{t=new TextDecoder('shift_jis').decode(b);enc='Shift_JIS'}catch(e){return{t:'',enc:'判定不能: '+e.message}}}return{t:t.replace(/^\uFEFF/,''),enc}};
+
+/* ---- 各検証 ---- */
+async function t1(){const id='t1';L(id,'--- 保存テスト開始 ---');
+ try{let t0=performance.now();await tx(MAIN,'bulk','readwrite',s=>s.clear());
+  await tx(MAIN,'bulk','readwrite',s=>{for(let i=0;i<2000;i++)s.put({id:'r'+i,date:'2026-12-18',amount:i*10,note:'日本語メモ'+i})});
+  L(id,'2000件の書き込み: '+Math.round(performance.now()-t0)+'ms');
+  const n=await cnt('bulk');L(id,'読み出し件数: '+n+(n===2000?'（一致）':'（不一致！）'));
+  let ok=n===2000;
+  try{await tx(MAIN,'bulk','readwrite',s=>{for(let i=0;i<100;i++)s.put({id:'x'+i});throw new Error('意図的な失敗')})}catch(e){L(id,'途中で意図的に失敗させた: '+e.message)}
+  const n2=await cnt('bulk');const at=n2===2000;L(id,'失敗後の件数: '+n2+(at?' → 途中までの書き込みは取り消された（原子性OK。復元失敗時に元データを守れる）':' → 途中の書き込みが残った（NG）'));ok=ok&&at;
+  for(const k of ['localStorage','sessionStorage']){try{window[k].setItem('p0','1');window[k].removeItem('p0');L(id,k+': 利用可')}catch(e){L(id,k+': 利用不可 '+e.name)}}
+  if(navigator.storage){try{L(id,'永続化(開始時)='+await navigator.storage.persisted());L(id,'persist()の結果='+await navigator.storage.persist()+'（falseでも通常は保存されるが、容量逼迫時に消える可能性が残る）');const e=await navigator.storage.estimate();L(id,'使用量 '+e.usage+'B / 上限の目安 '+e.quota+'B')}catch(e){L(id,'storage API: '+e.name)}}
+  L(id,ok?'同一セッションの書込・読出・ロールバックは正常。次は再読込して残るか確認してください。':'異常あり。');if(!ok)verdict(id,'ng','書込・原子性に異常')
+ }catch(e){L(id,'失敗: '+e.name+' '+e.message);verdict(id,'ng','保存処理が失敗: '+e.message)}}
+async function mig(){const id='t2';L(id,'--- スキーマ更新テスト ---');
+ try{await new Promise(r=>{const q=indexedDB.deleteDatabase('p0-mig');q.onsuccess=q.onerror=q.onblocked=r});
+  let d=await idb('p0-mig',1,x=>x.createObjectStore('s',{keyPath:'id'}));await tx(d,'s','readwrite',s=>s.put({id:1,v:'旧データ'}));d.close();L(id,'構造v1で1件保存');
+  d=await idb('p0-mig',2,x=>x.createObjectStore('s2',{keyPath:'id'}));const r=await tx(d,'s','readonly',s=>s.get(1));d.close();
+  L(id,'構造v2へ更新後に旧データを読む: '+JSON.stringify(r)+(r&&r.v==='旧データ'?' → 保持OK':' → 消失（NG）'))}catch(e){L(id,'失敗: '+e.message)}}
+async function dl1(){const id='t3';const d=CL?await CL.use('downloads').catch(()=>null):null;if(!d)return L(id,'downloads が使えません（null）');
+ try{const r=await d.save({filename:'phase0-sample.json',data:SAMPLE});L(id,'downloads.save: '+r.status+' → ダウンロードフォルダにファイルがあるか確認')}catch(e){L(id,'downloads.save 失敗: '+(e.code||e.name)+' / '+(e.message||''))}}
+function dl2(){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([SAMPLE],{type:'application/json'}));a.download='phase0-sample-link.json';document.body.appendChild(a);a.click();a.remove();L('t3','通常リンク方式をクリックしました。保存確認が出たか・ファイルができたかを確認（動かない想定）')}
+async function dl3(){try{await navigator.clipboard.writeText(SAMPLE);L('t3','クリップボードにコピー成功。メモ帳などに貼り付けて確認')}catch(e){L('t3','クリップボード失敗: '+e.name+' → 下の欄を選択してコピー')}}
+async function rf(f){const id='t4';L(id,'選択: '+f.name+' / '+f.size+'B / '+(f.type||'種類不明'));
+ try{const b=await f.arrayBuffer(),ext=f.name.split('.').pop().toLowerCase();
+  if(ext==='json'){const s=new TextDecoder().decode(b);L(id,'SHA-256: '+await sha(s));L(id,'T3のサンプルと同一内容: '+(s===SAMPLE));try{const j=JSON.parse(s);L(id,'JSON解析OK / items='+(j.items?j.items.length:'なし'))}catch(e){L(id,'JSON解析失敗: '+e.message)}}
+  else if(ext==='csv'||ext==='txt'){const r=dec(b);L(id,'文字コード判定: '+r.enc);L(id,'先頭: '+(window.Papa?JSON.stringify(Papa.parse(r.t.trim()).data.slice(0,3)):r.t.slice(0,80)))}
+  else if(/^xlsx?$/.test(ext)){if(!window.XLSX)L(id,'SheetJSが未読込です');else{const w=XLSX.read(b,{type:'array'});L(id,'シート数 '+w.SheetNames.length+': '+w.SheetNames.join(' / '));w.SheetNames.slice(0,4).forEach(n=>L(id,'  '+n+': 範囲 '+(w.Sheets[n]['!ref']||'空')))}}
+  else L(id,'未対応の拡張子です')}catch(e){L(id,'読み込み失敗: '+e.name+' '+e.message)}}
+function t5(){const id='t5',r=dec(new Uint8Array(SJ.match(/../g).map(x=>parseInt(x,16))).buffer);
+ L(id,'判定: '+r.enc);L(id,'復号結果: '+JSON.stringify(r.t));const ok=r.enc==='Shift_JIS'&&r.t.startsWith('利用日,店舗,金額');L(id,ok?'Shift_JISを正しく復号できた':'復号に失敗');verdict(id,ok?'ok':'ng',ok?'内蔵サンプルで確認':'復号失敗')}
+async function t6(){const id='t6',lib={PapaParse:window.Papa,SheetJS:window.XLSX,'Chart.js':window.Chart};let ok=true;
+ for(const k in lib){L(id,k+': '+(lib[k]?'読み込みOK':'読み込み失敗'));ok=ok&&!!lib[k]}
+ for(const u of ['https://example.com/','https://api.anthropic.com/v1/messages']){try{const c=new AbortController();setTimeout(()=>c.abort(),6000);await fetch(u,{mode:'no-cors',signal:c.signal});L(id,u+' → 応答あり（通信できた）')}catch(e){L(id,u+' → 通信できない('+e.name+')：外部DBへ直接つなげない想定どおり')}}
+ verdict(id,ok?'ok':'ng',ok?'3ライブラリ読込OK':'読込失敗あり')}
+async function t7(){const id='t7';if(!CL)return L(id,'Claude実行環境ではありません'),verdict(id,'ng','Claude外');
+ const db=await CL.use('db').catch(()=>null);if(!db)return L(id,'db が null（未ログイン・権限なし・機能なしのいずれか）'),verdict(id,'ng','dbがnull');
+ try{const u=await CL.use('user').catch(()=>null);if(u){L(id,'所有者: '+await u.isOwner()+' / 編集権限: '+await u.canEdit()+' / 共有データへの書込: '+await u.can('data.write'))}
+  const lb=($('#dev').value||'名称なし').replace(/[^\w\u3040-\u30ff\u4e00-\u9fff-]/g,'');
+  await db.doc('p0pings/'+lb).set({label:lb,t:Date.now(),build:BUILD});L(id,'書き込み成功: p0pings/'+lb);
+  const q=await db.collection('p0pings').get();L(id,'一覧('+q.docs.length+'件): '+q.docs.map(d=>{const x=d.data();return x.label+'@'+loc(x.t)}).join(' | '));
+  verdict(id,'ok','共有保存の書込・読出に成功（家族端末での可否は別途）')}catch(e){L(id,'失敗: '+(e.code||e.name)+' '+(e.message||''));verdict(id,'ng','db操作に失敗: '+(e.code||e.name))}}
+
+const T=[
+{id:'t1',t:'T1 IndexedDBの保存と永続性（最重要）',g:'ブラウザ内の保存領域が、再読込・ブラウザ再起動後も残るかを確かめます。',s:['「保存テストを実行」を押す（2,000件の書込・途中失敗時の巻き戻し・容量を確認）。','ページを再読込（F5）し、訪問履歴と「前回書込分」の件数が残っているか見る。','ブラウザを完全に閉じて開き直し、同じく確認する。','残っていればOK（再読込後に残っていれば自動でOKになります）。'],b:[['保存テストを実行',t1]]},
+{id:'t2',t:'T2 ページ更新・再公開後のデータ保持',g:'アプリを更新したとき、保存済みデータが消えないかを確かめます。',s:['上部の「ビルド」番号と訪問履歴を確認する。','Claudeに「ビルド番号をs2にしたファイルを作って」と依頼し、同じ場所に上書きアップロードする。','更新後に開き、旧ビルドの訪問記録が残っていれば自動でOK。','「スキーマ更新テスト」で、保存構造を変えても旧データが残るか確認する。','※公開し直して別のページになった場合の保持は、別途Claudeに依頼して確認します。'],b:[['スキーマ更新テスト',mig]]},
+{id:'t3',t:'T3 ファイルの書き出し（バックアップ）',g:'JSONバックアップを端末に保存できる方法を確かめます。',s:['3つの方法を順に押す。','それぞれ、保存の確認が出たか・ダウンロードフォルダにファイルができたかを実際に確認する。','成功した方法をメモ欄に書く。'],b:[['downloads.saveで保存',dl1],['通常リンクで保存',dl2],['クリップボードにコピー',dl3]],x:'<textarea id="ta3" rows="3" readonly></textarea>'},
+{id:'t4',t:'T4 ファイルの読み込み（復元・Excel/CSV取込）',g:'保存したJSON、Excel、CSVをブラウザ内で読めるかを確かめます。ファイルはどこにも送信されません。',s:['T3で保存したJSONを選び、「同一内容: true」になるか確認する。','お手元のExcel（家計管理シート.xlsx）やカードのCSVを選び、シート名・範囲・文字コードを確認する。'],b:[],x:'<input type="file" id="f4" accept=".json,.csv,.txt,.xlsx,.xls">'},
+{id:'t5',t:'T5 CSVの文字コード（Shift_JIS）',g:'日本のカードCSVに多いShift_JISを、ブラウザで正しく読めるかを確かめます。',s:['「内蔵サンプルを判定」を押す。','実際のカードCSVがあれば、T4で選んで文字コード判定を確認する。'],b:[['内蔵サンプルを判定',t5]]},
+{id:'t6',t:'T6 外部ライブラリと外部通信',g:'グラフ・Excel・CSVのライブラリが読めるか、外部サービスへ通信できるかを確かめます。',s:['ページ表示時に自動で確認します。','「再確認」でもう一度実行できます。'],b:[['再確認',t6]]},
+{id:'t7',t:'T7 共有保存（db）と端末間共有',g:'【独立Webでは対象外です。無視してください】Artifactの共有保存の検証用です。',s:['端末名（例：父PC）を入れて「書き込み→一覧取得」を押す。','別の端末で同じページを開き、別の端末名で同じ操作をして、最初の端末の名前が一覧に出るか確認する。','家族の端末（Claudeにログインしていない状態）でも書き込めるか試す。'],b:[['書き込み→一覧取得',t7]],x:'<div>端末名 <input id="dev" value="" placeholder="例：父PC"></div>'},
+{id:'t8',t:'T8 家族がClaudeにログインせず使えるか（最重要）',g:'この項目はClaude側では確認できません。実際に別の環境で試してください。',s:['公開したURLを、父親のPC（Claudeにログインしていない状態）で開く。','ログインや会員登録を求められずに開けたらOK。','開けない・ログインを求められたらNG。開けたらT1の保存テストを行い、再読込後も残るか確認する。','T3の保存、T7の書込が使えたかをメモする（ログインなしでは使えない想定）。'],b:[]},
+{id:'t9',t:'T9 スマホ表示とバックアップの移行',g:'スマホで崩れず見られるか、JSONを移して読めるかを確かめます。',s:['スマホでこのページを開き、表示が崩れないか確認する。','PCで保存したJSONをスマホへ移し、T4で選んで読み込めるか確認する。'],b:[]}
+];
+$('#cards').innerHTML=T.map(t=>'<section class="card"><header><h2>'+t.t+'</h2><span class="b none" id="b-'+t.id+'">未実施</span></header><p>'+t.g+'</p><ol>'+t.s.map(x=>'<li>'+x+'</li>').join('')+'</ol><div class="btns" id="bt-'+t.id+'"></div>'+(t.x||'')+'<pre class="log" id="log-'+t.id+'"></pre><div class="man">判定 '+['ok','ng','pend'].map(v=>'<button data-v="'+v+'" data-i="'+t.id+'">'+LAB[v]+'</button>').join('')+'<input id="m-'+t.id+'" placeholder="行った操作と結果のメモ"></div></section>').join('');
+T.forEach(t=>t.b.forEach(([l,f])=>{const b=document.createElement('button');b.textContent=l;b.onclick=f;$('#bt-'+t.id).appendChild(b)}));
+document.addEventListener('click',e=>{const b=e.target.closest('button[data-v]');if(b)verdict(b.dataset.i,b.dataset.v)});
+document.addEventListener('change',e=>{if(e.target.id&&e.target.id.startsWith('m-')){const i=e.target.id.slice(2);verdict(i,(R[i]&&R[i].v)||'pend',e.target.value)}});
+$('#f4').onchange=e=>[...e.target.files].forEach(rf);
+$('#ta3').value=SAMPLE;$('#bd').textContent=BUILD;$('#judge').textContent=judge();
+$('#rg').onclick=()=>{$('#rp').value='Phase 0 検証レポート ('+new Date().toLocaleString('ja-JP')+')\n暫定判断: '+judge()+'\n\n'+ENV+'\n\n■訪問履歴\n'+VIS+'\n\n'+T.map(t=>'■'+t.t+'\n判定: '+LAB[(R[t.id]&&R[t.id].v)||'none']+' / メモ: '+((R[t.id]&&R[t.id].n)||'なし')+'\n'+$('#log-'+t.id).textContent).join('\n')};
+$('#rc').onclick=async()=>{if(!$('#rp').value)$('#rg').click();try{await navigator.clipboard.writeText($('#rp').value)}catch(_){$('#rp').select()}};
+$('#rs').onclick=async()=>{if(!$('#rp').value)$('#rg').click();const d=CL?await CL.use('downloads').catch(()=>null):null;if(d)d.save({filename:'phase0-report.txt',data:$('#rp').value}).catch(()=>{});else $('#rp').select()};
+
+async function init(){
+ const e=['ビルド: '+BUILD,'URL: '+location.href,'origin: '+location.origin,'安全なコンテキスト: '+isSecureContext,'indexedDB: '+('indexedDB' in window),'crypto.subtle: '+!!(window.crypto&&crypto.subtle),'画面幅: '+innerWidth+'px','UA: '+navigator.userAgent,'Claude実行環境(claude.use): '+!!CL];
+ if(CL)for(const n of ['db','downloads','user']){let r=null;try{r=await CL.use(n)}catch(_){}e.push('capability '+n+': '+(r?'利用可':'null（使えない）'));L('t8',n+': '+(r?'利用可':'null'))}
+ ENV=e.join('\n');$('#env').textContent=ENV;
+ L('t8','上の結果は参考情報です。実際の確認は手順に沿って別環境で行ってください。');
+ try{MAIN=await idb('p0-main',1,d=>{d.createObjectStore('visits',{keyPath:'id',autoIncrement:true});d.createObjectStore('results',{keyPath:'id'});d.createObjectStore('bulk',{keyPath:'id'})})}
+ catch(x){$('#vis').textContent='IndexedDBを開けませんでした: '+x.message;verdict('t1','ng','IndexedDBを開けない: '+x.message);return}
+ (await all('results')).forEach(r=>{if(r.id.startsWith('log-')){const e=$('#log-'+r.id.slice(4));if(e)e.textContent=r.n+e.textContent;return}R[r.id]=r;paint(r.id)});
+ const prior=await all('visits'),nb=await cnt('bulk');
+ await tx(MAIN,'visits','readwrite',s=>s.add({t:Date.now(),build:BUILD,origin:location.origin}));
+ VIS=prior.concat([{t:Date.now(),build:BUILD,origin:location.origin,now:1}]).map(v=>loc(v.t)+'  '+v.build+'  '+v.origin+(v.now?'  ← 今回':'')).join('\n');$('#vis').textContent=VIS;
+ L('t1','起動時: 以前の訪問記録 '+prior.length+'件 / 前回書込分(bulk) '+nb+'件');
+ if(prior.length&&!(R.t1&&R.t1.v==='ng'))verdict('t1','ok','再読込後も訪問記録'+prior.length+'件・bulk '+nb+'件が残っていた');
+ const ob=[...new Set(prior.map(v=>v.build).filter(b=>b!==BUILD))];
+ if(ob.length){L('t2','旧ビルド（'+ob.join(', ')+'）の記録が残っていた');verdict('t2','ok','旧ビルド'+ob.join(',')+'の記録が更新後も残っていた')}
+ else L('t2','旧ビルドの記録はまだありません。再公開後に確認します。');
+ L('t3','サンプルJSON: '+SAMPLE.length+'文字 / SHA-256='+await sha(SAMPLE));
+}
+init();addEventListener('load',()=>setTimeout(t6,300));
+</script></body></html>
